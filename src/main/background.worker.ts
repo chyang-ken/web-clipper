@@ -36,6 +36,9 @@ import localeService from '@/common/locales';
 import { ILocaleService } from '@/service/common/locale';
 import { IExtensionContainer, IExtensionService } from '@/service/common/extension';
 import { getResourcePath } from '@/common/getResource';
+import { documentServiceFactory } from '@/common/backend';
+import { AccountPreference } from '@/common/types';
+import QueryString from 'query-string';
 Container.set(ILocaleService, localeService);
 
 function main() {
@@ -104,6 +107,7 @@ function main() {
   });
 
   chrome.commands.onCommand.addListener(async (e) => {
+    console.log('[background] Command received:', e);
     if (e === 'save-selection') {
       const extensionService = Container.get(IExtensionService);
       const extensionContainer = Container.get(IExtensionContainer);
@@ -127,6 +131,85 @@ function main() {
             contentScriptService,
           });
         }
+      }
+    }
+
+    // quick-clip: 手动选取 + 直接保存到默认账号
+    if (e === 'quick-clip') {
+      try {
+        const tabService = Container.get(ITabService);
+        const tab = await tabService.getCurrent();
+        if (!tab) {
+          return;
+        }
+
+        // 1. 调用 selectTool 的 run，让用户框选
+        const markdown: string = await contentScriptService.runScript(
+          'extensions/selectTool',
+          'run'
+        );
+        if (!markdown || !markdown.trim()) {
+          return;
+        }
+
+        // 2. 读取账号配置（使用异步 API）
+        const storageData = await chrome.storage.sync.get(['accounts', 'defaultAccountId']);
+        const accountsStr = storageData.accounts || '[]';
+        const accounts: AccountPreference[] = JSON.parse(
+          typeof accountsStr === 'string' ? accountsStr : JSON.stringify(accountsStr)
+        );
+        
+        if (!accounts || accounts.length === 0) {
+          chrome.tabs.create({
+            url: `${chrome.runtime.getURL(getResourcePath('error.html'))}?message=${encodeURIComponent(
+              'No account configured. Please add an Obsidian account first.'
+            )}`,
+          });
+          return;
+        }
+
+        // 优先使用默认账号，如果没有则使用第一个账号
+        const defaultAccountId = storageData.defaultAccountId;
+        const account = defaultAccountId 
+          ? accounts.find((a) => a.id === defaultAccountId) || accounts[0]
+          : accounts[0];
+
+        // 3. 构建保存 URL 并打开
+        const title = tab.title || 'Untitled';
+        const repositoryId = account.defaultRepositoryId || '';
+        
+        // 对于 Obsidian，直接构建 obsidian://new URL
+        if (account.type === 'obsidian') {
+          const vault = account['vault'] || '';
+          const file = repositoryId ? `${repositoryId}/${title}` : title;
+          const obsidianUrl = QueryString.stringifyUrl({
+            url: 'obsidian://new',
+            query: {
+              silent: true,
+              vault,
+              file,
+              content: markdown,
+            },
+          });
+          
+          // 使用 chrome.tabs.update 打开 obsidian:// 协议
+          await chrome.tabs.update({ url: obsidianUrl });
+        } else {
+          // 其他类型的账号，尝试使用 documentService（可能会失败）
+          const documentService = documentServiceFactory(account.type, account);
+          await documentService.createDocument({
+            repositoryId,
+            title,
+            content: markdown,
+            url: tab.url,
+          });
+        }
+      } catch (error) {
+        chrome.tabs.create({
+          url: `${chrome.runtime.getURL(getResourcePath('error.html'))}?message=${encodeURIComponent(
+            (error as Error)?.message || 'Quick clip failed'
+          )}`,
+        });
       }
     }
   });

@@ -46,6 +46,12 @@ async function getChromeManifest() {
         },
         description: 'Save selection',
       },
+      'quick-clip': {
+        suggested_key: {
+          default: 'Alt+S',
+        },
+        description: 'Quick clip: select and save',
+      },
     },
     web_accessible_resources: [
       {
@@ -84,6 +90,12 @@ async function getFirefoxManifest() {
           default: 'Alt+S',
         },
         description: 'Save selection',
+      },
+      'quick-clip': {
+        suggested_key: {
+          default: 'Alt+Q',
+        },
+        description: 'Quick clip: select and save',
       },
     },
     browser_specific_settings: {
